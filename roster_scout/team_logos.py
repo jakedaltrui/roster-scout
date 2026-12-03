@@ -99,20 +99,40 @@ def archive_logo_preview(team_id: str) -> bytes | None:
     return None
 
 
-@lru_cache(maxsize=64)
-def picker_sheet_preview(division: str, version: str, columns: int, slot: int) -> bytes | None:
-    """Return a small inline preview when the full archive is unavailable."""
+@lru_cache(maxsize=6)
+def _picker_sheet(division: str, version: str) -> Image.Image:
     path = PICKER_MANIFEST.with_name(f"{division}-{version}.webp")
+    with Image.open(path, formats=["WEBP"]) as sheet:
+        return sheet.convert("RGBA")
+
+
+@lru_cache(maxsize=1024)
+def picker_sheet_preview(
+    division: str, version: str, columns: int, slot: int, image_format: str = "WEBP",
+) -> bytes | None:
+    """Read a team's bundled tile when its full-size archive image is unavailable."""
     try:
-        with Image.open(path, formats=["WEBP"]) as sheet:
-            size = sheet.width // columns
-            x = slot % columns * size
-            y = slot // columns * size
-            output = io.BytesIO()
-            sheet.crop((x, y, x + size, y + size)).save(output, "WEBP", quality=85)
-            return output.getvalue()
+        sheet = _picker_sheet(division, version)
+        size = sheet.width // columns
+        x = slot % columns * size
+        y = slot // columns * size
+        tile = sheet.crop((x, y, x + size, y + size))
+        output = io.BytesIO()
+        tile.save(output, image_format)
+        return output.getvalue()
     except (OSError, ValueError, Image.DecompressionBombError):
         return None
+
+
+def bundled_team_logo(team_id: str, division: str, image_format: str) -> bytes | None:
+    sheets = picker_logo_sheets()
+    for candidate in (division,) if division in sheets else sheets:
+        sheet = sheets[candidate]
+        if team_id in sheet["slots"]:
+            return picker_sheet_preview(
+                candidate, sheet["version"], sheet["columns"], sheet["slots"][team_id], image_format,
+            )
+    return None
 
 
 @lru_cache(maxsize=1024)

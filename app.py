@@ -94,7 +94,7 @@ from roster_scraper import (
 )
 
 
-from roster_scout.team_logos import archive_logo_png, archive_logo_preview, archive_logo_webp, picker_logo_sheets, picker_sheet_preview
+from roster_scout.team_logos import archive_logo_png, archive_logo_preview, archive_logo_webp, bundled_team_logo, picker_logo_sheets, picker_sheet_preview
 
 
 app = Flask(__name__)
@@ -1155,10 +1155,11 @@ def team_logo(team_id):
     if not team_id.isascii() or not team_id.isdigit() or len(team_id) > (12 if division else 6):
         return "", 404
     accepted = request.accept_mimetypes
-    if "image/webp" in dict(accepted) and accepted.best_match(("image/webp", "image/png")) == "image/webp":
-        if logo := archive_logo_webp(team_id):
+    prefers_webp = "image/webp" in dict(accepted) and accepted.best_match(("image/webp", "image/png")) == "image/webp"
+    if prefers_webp:
+        if logo := archive_logo_webp(team_id) or bundled_team_logo(team_id, division, "WEBP"):
             return _team_logo_response(logo, "image/webp")
-    if logo := archive_logo_png(team_id):
+    if logo := archive_logo_png(team_id) or bundled_team_logo(team_id, division, "PNG"):
         return _team_logo_response(logo)
     try:
         logo = _ncaa_logo_png(team_id)

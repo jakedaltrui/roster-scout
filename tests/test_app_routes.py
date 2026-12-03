@@ -1822,7 +1822,10 @@ class AppRouteTests(unittest.TestCase):
         response.iter_content.return_value = [source.getvalue()]
         app_module._ncaa_logo_png.cache_clear()
         self.addCleanup(app_module._ncaa_logo_png.cache_clear)
-        with patch.object(app_module.requests, "get", return_value=response):
+        with (
+            patch.object(app_module, "bundled_team_logo", return_value=None),
+            patch.object(app_module.requests, "get", return_value=response),
+        ):
             result = self.client.get("/api/team-logo/234")
         self.assertEqual(result.status_code, 200)
         processed = Image.open(io.BytesIO(result.data)).convert("RGBA")
@@ -1876,6 +1879,18 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual(browser.cache_control.max_age, 86400)
         self.assertEqual(cached.status_code, 304)
         self.assertEqual(cached.data, b"")
+
+    def test_d3_logo_uses_bundled_tile_without_calling_upstream(self):
+        with (
+            patch.object(app_module, "archive_logo_webp", return_value=None),
+            patch.object(app_module, "archive_logo_png", return_value=None),
+            patch.object(app_module, "_ncaa_logo_png", side_effect=AssertionError("NCAA fallback")),
+        ):
+            url = "/api/team-logo/4?division=d3&season=2026"
+            webp = self.client.get(url, headers={"Accept": "image/webp"})
+            png = self.client.get(url, headers={"Accept": "image/png"})
+        self.assertEqual((webp.status_code, webp.mimetype), (200, "image/webp"))
+        self.assertEqual((png.status_code, png.mimetype), (200, "image/png"))
 
     def test_d2_selector_id_downloads_workbook_without_fuzzy_matching(self):
         with patch.object(
