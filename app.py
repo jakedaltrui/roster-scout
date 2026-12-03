@@ -24,7 +24,7 @@ import requests
 import xlsxwriter
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy.exc import SQLAlchemyError
-from flask import Flask, g, jsonify, redirect, render_template, request, send_file
+from flask import Flask, g, jsonify, redirect, render_template, request, send_file, url_for
 from flask_wtf import CSRFProtect
 from flask_wtf.csrf import CSRFError
 from itsdangerous import BadSignature, URLSafeTimedSerializer
@@ -92,6 +92,9 @@ from roster_scraper import (
     scrape_ncaa_by_name,
     split_roster,
 )
+
+
+from roster_scout.team_logos import archive_logo_png, archive_logo_preview, archive_logo_webp, picker_logo_sheets, picker_sheet_preview
 
 
 app = Flask(__name__)
@@ -679,6 +682,12 @@ def add_security_headers(response):
         "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     )
+    if (
+        request.endpoint == "static"
+        and response.status_code in (200, 206, 304)
+        and re.fullmatch(r"logos/picker/d[123]-[a-f0-9]{16}\.webp", request.view_args.get("filename", ""))
+    ):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     if request.endpoint not in {
         "static",
         "demo",
@@ -991,7 +1000,29 @@ def teams():
     try:
         catalog = list_ncaa_teams(division)
         year = catalog[0]["year"] if catalog else None
-        return jsonify({"division": division, "year": year, "teams": catalog})
+        payload = {"division": division, "year": year, "teams": catalog}
+        if request.args.get("logo_previews") == "1":
+            sheet = picker_logo_sheets().get(division)
+            slots = sheet["slots"] if sheet else {}
+            if sheet:
+                payload["logo_sheet"] = {
+                    "url": url_for("static", filename=f"logos/picker/{division}-{sheet['version']}.webp"),
+                    "columns": sheet["columns"],
+                }
+            # The menu shows about five rows. Include a few extra for locale sort differences.
+            for position, team in enumerate(catalog):
+                team_id = str(team.get("team_id") or "")
+                if not team_id.isascii() or not team_id.isdigit():
+                    team_id = str(team.get("season_team_id") or "")
+                if team_id in slots:
+                    team["logo_slot"] = slots[team_id]
+                if position < 8:
+                    logo = archive_logo_preview(team_id)
+                    if not logo and sheet and team_id in slots:
+                        logo = picker_sheet_preview(division, sheet["version"], sheet["columns"], slots[team_id])
+                    if logo:
+                        team["logo_preview"] = "data:image/webp;base64," + base64.b64encode(logo).decode("ascii")
+        return jsonify(payload)
     except NcaaError as exc:
         return jsonify({"error": str(exc)}), 400
 
@@ -1110,15 +1141,30 @@ def _ncaa_logo_png(team_id):
     return load_ncaa_logo_png(team_id)
 
 
+def _team_logo_response(logo, mimetype="image/png"):
+    response = send_file(
+        io.BytesIO(logo), mimetype=mimetype, max_age=86400, etag=sha256(logo).hexdigest(),
+    )
+    response.vary.add("Accept")
+    return response
+
+
 @app.route("/api/team-logo/<team_id>")
 def team_logo(team_id):
-    if not team_id.isascii() or not team_id.isdigit() or len(team_id) > 6:
+    division = request.args.get("division", "").lower()
+    if not team_id.isascii() or not team_id.isdigit() or len(team_id) > (12 if division else 6):
         return "", 404
+    accepted = request.accept_mimetypes
+    if "image/webp" in dict(accepted) and accepted.best_match(("image/webp", "image/png")) == "image/webp":
+        if logo := archive_logo_webp(team_id):
+            return _team_logo_response(logo, "image/webp")
+    if logo := archive_logo_png(team_id):
+        return _team_logo_response(logo)
     try:
         logo = _ncaa_logo_png(team_id)
     except (requests.RequestException, OSError, ValueError, UnidentifiedImageError):
         return "", 404
-    return send_file(io.BytesIO(logo), mimetype="image/png", max_age=86400)
+    return _team_logo_response(logo)
 
 
 @app.route("/scrape", methods=["POST"])
@@ -1299,8 +1345,8 @@ def _logo_palette(logo_png: bytes | None) -> dict[str, str]:
 
 def _ncaa_workbook_branding(body: dict, team_label: str) -> dict:
     team_id = str(body.get("team_id") or "").strip()
-    logo_png = None
-    if team_id.isascii() and team_id.isdigit() and len(team_id) <= 6:
+    logo_png = archive_logo_png(team_id) or archive_logo_png(str(body.get("season_team_id") or ""))
+    if logo_png is None and team_id.isascii() and team_id.isdigit() and len(team_id) <= 6:
         try:
             logo_png = _ncaa_logo_png(team_id)
         except (requests.RequestException, OSError, ValueError, UnidentifiedImageError):

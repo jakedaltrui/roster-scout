@@ -16,3 +16,5 @@ outputs/
 htmlcov/
 .idea/
 .vscode/
+
+/data/ncaa-baseball-logos.zip

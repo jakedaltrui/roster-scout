@@ -42,6 +42,8 @@ from roster_scout.collection_control import (
     run_with_deadline,
 )
 
+from roster_scout.team_logos import archive_logo_ids
+
 # ── Constants ──────────────────────────────────────────────────────────────────
 
 HEADERS = {
@@ -1524,6 +1526,14 @@ def list_ncaa_teams(division, year: int | None = None) -> list[dict]:
         for team in teams:
             if team["name"] in display_overrides:
                 team["display_name"] = display_overrides[team["name"]]
+    logo_ids = archive_logo_ids()
+    for team in teams:
+        identifier = team["team_id"]
+        if not identifier.isascii() or not identifier.isdigit():
+            identifier = team["season_team_id"]
+        if identifier in logo_ids:
+            query = urlencode({"division": team["division"], "season": year})
+            team["logo_url"] = f"/api/team-logo/{identifier}?{query}"
     teams.sort(key=lambda team: team.get("display_name", team["name"]).casefold())
     return teams
 

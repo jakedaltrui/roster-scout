@@ -13,6 +13,8 @@ import xlsxwriter
 from PIL import Image, ImageDraw
 from xlsxwriter.utility import xl_pixel_width
 
+from .team_logos import archive_logo_png
+
 DEFAULT_PALETTE = {
     "primary": "#1E3A5F",
     "primary_text": "#FFFFFF",
@@ -283,8 +285,8 @@ def workbook_branding(
     subtitle: str | None = None,
 ) -> dict:
     """Resolve deterministic school branding for a canonical NCAA identity."""
-    logo_png = None
-    if team_id:
+    logo_png = archive_logo_png(str(team_id)) if team_id else None
+    if logo_png is None and team_id:
         try:
             logo_png = load_ncaa_logo_png(str(team_id))
         except (requests.RequestException, OSError, ValueError):

@@ -330,6 +330,7 @@ class SnapshotWorkbookSource:
     pitchers: tuple[dict, ...]
     source_collected_at: datetime | None = None
     snapshot_status: str = "ready"
+    source_season_team_id: str | None = None
 
 
 def _workbook_rows_from_source_records(rows):
@@ -767,6 +768,7 @@ def load_snapshot_workbook_source(session, snapshot_id):
         report_id=report.id,
         snapshot_id=snapshot.id,
         source_team_id=team.source_team_id,
+        source_season_team_id=team_season.source_season_team_id,
         team_name=team.name,
         season_year=season.year,
         published_at=snapshot.published_at,
@@ -782,7 +784,10 @@ def build_snapshot_workbook(source):
     branding = workbook_branding(
         school_name=source.team_name,
         generated_on=source.published_at.date(),
-        team_id=source.source_team_id,
+        team_id=(
+            source.source_team_id if source.source_team_id.isascii() and source.source_team_id.isdigit()
+            else source.source_season_team_id
+        ),
     )
     payload = create_workbook(
         list(source.hitters),

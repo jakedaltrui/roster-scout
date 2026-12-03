@@ -1829,6 +1829,54 @@ class AppRouteTests(unittest.TestCase):
         self.assertEqual(processed.getpixel((0, 0))[3], 0)
         self.assertEqual(processed.getpixel((3, 3)), (255, 255, 255, 255))
 
+    def test_team_picker_can_inline_a_bounded_set_of_logos(self):
+        catalog = [
+            {"team_id": str(index), "season_team_id": str(index + 1000), "year": 2026}
+            for index in range(1, 11)
+        ]
+        catalog[0]["team_id"] = "NA"
+        with (
+            patch.object(app_module, "list_ncaa_teams", return_value=catalog),
+            patch.object(app_module, "archive_logo_preview", return_value=b"webp") as archive,
+        ):
+            response = self.client.get("/api/teams?division=d1&logo_previews=1")
+
+        self.assertEqual(response.status_code, 200)
+        teams = response.get_json()["teams"]
+        self.assertEqual(archive.call_count, 8)
+        self.assertEqual(archive.call_args_list[0].args, ("1001",))
+        for team in teams[:8]:
+            self.assertEqual(team["logo_preview"], "data:image/webp;base64,d2VicA==")
+        for team in teams[8:]:
+            self.assertNotIn("logo_preview", team)
+
+    def test_team_logo_serves_cached_webp_to_browsers_and_png_to_legacy_clients(self):
+        image = io.BytesIO()
+        Image.new("RGBA", (30, 30), "navy").save(image, format="WEBP")
+        webp = image.getvalue()
+        url = "/api/team-logo/234"
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "logos.zip")
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("logos/234.webp", webp)
+            with patch.dict(os.environ, {"NCAA_LOGO_ARCHIVE": path}):
+                browser = self.client.get(url, headers={"Accept": "image/avif,image/webp,*/*;q=0.8"})
+                legacy = self.client.get(url, headers={"Accept": "*/*"})
+                cached = self.client.get(url, headers={
+                    "Accept": "image/webp",
+                    "If-None-Match": browser.headers["ETag"],
+                })
+
+        self.assertEqual(browser.mimetype, "image/webp")
+        self.assertEqual(browser.data, webp)
+        self.assertEqual(legacy.mimetype, "image/png")
+        self.assertNotEqual(browser.headers["ETag"], legacy.headers["ETag"])
+        self.assertIn("Accept", browser.vary)
+        self.assertIn("Accept", legacy.vary)
+        self.assertEqual(browser.cache_control.max_age, 86400)
+        self.assertEqual(cached.status_code, 304)
+        self.assertEqual(cached.data, b"")
+
     def test_d2_selector_id_downloads_workbook_without_fuzzy_matching(self):
         with patch.object(
             app_module,

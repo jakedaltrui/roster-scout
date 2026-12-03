@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#f6f6f3" />
   <script src="{{ url_for('static', filename='home_flow.js') }}"></script>
+  <script src="{{ url_for('static', filename='picker_logos.js') }}"></script>
   <script src="{{ url_for('static', filename='report_progress.js') }}"></script>
   <script src="{{ url_for('static', filename='report_status.js') }}"></script>
   {% if signed_in %}<meta name="csrf-token" content="{{ csrf_token() }}" />{% endif %}
@@ -1123,6 +1124,7 @@
 
     const teamCombobox = document.getElementById('team-combobox');
     const teamResults = document.getElementById('team-results');
+    const pickerLogos = window.createPickerLogos(teamResults);
     const catalogHint = document.getElementById('catalog-hint');
 
     function closeTeamResults() {
@@ -1182,24 +1184,8 @@
           option.className = 'team-result';
           option.setAttribute('role', 'option');
           option.setAttribute('aria-selected', 'false');
-          const logo = document.createElement('span');
-          logo.className = 'team-logo';
-          logo.setAttribute('aria-hidden', 'true');
-          const fallback = document.createElement('span');
-          fallback.className = 'team-logo-fallback';
-          fallback.textContent = (team.display_name || team.name).match(/[\p{L}\p{N}]+/gu)?.slice(0, 2).map(word => word[0]).join('').toUpperCase() || '•';
-          logo.appendChild(fallback);
-          if (team.logo_url || /^\d+$/.test(team.team_id || '')) {
-            const image = document.createElement('img');
-            image.alt = '';
-            image.loading = 'lazy';
-            image.referrerPolicy = 'no-referrer';
-            image.addEventListener('load', () => { fallback.hidden = true; });
-            image.addEventListener('error', () => { image.remove(); });
-            image.src = team.logo_url || `/api/team-logo/${team.team_id}`;
-            logo.appendChild(image);
-          }
-          option.appendChild(logo);
+          const initials = (team.display_name || team.name).match(/[\p{L}\p{N}]+/gu)?.slice(0, 2).map(word => word[0]).join('').toUpperCase() || '•';
+          option.appendChild(pickerLogos.create(team, 'team-logo', initials, 'team-logo-fallback'));
           const copy = document.createElement('span');
           copy.className = 'team-result-copy';
           const name = document.createElement('span');
@@ -1240,7 +1226,7 @@
       try {
         let data = divisionCatalogs.get(division);
         if (!data) {
-          const response = await fetch(`/api/teams?division=${encodeURIComponent(division)}`);
+          const response = await fetch(`/api/teams?division=${encodeURIComponent(division)}&logo_previews=1`);
           data = await response.json();
           if (!response.ok) throw new Error(data.error || 'Team catalog could not be loaded.');
           divisionCatalogs.set(division, data);
@@ -1248,6 +1234,7 @@
         if (requestId !== catalogRequestId) return;
 
         teamCatalog = data.teams;
+        pickerLogos.preload(data.logo_sheet);
         teamCombobox.disabled = false;
         teamCombobox.classList.remove('catalog-loading');
         teamCombobox.placeholder = `Type a ${division.toUpperCase()} team name…`;

@@ -8,6 +8,7 @@
   const seasonTeamInput = document.getElementById("season-team-id");
   const combobox = document.getElementById("team-combobox");
   const results = document.getElementById("team-results");
+  const pickerLogos = window.createPickerLogos(results);
   const catalogStatus = document.getElementById("catalog-status");
   const retryButton = document.getElementById("catalog-retry");
   const submitButton = document.getElementById("create-report-submit");
@@ -215,25 +216,7 @@
     option.setAttribute("role", "option");
     option.setAttribute("aria-selected", "false");
 
-    const logo = document.createElement("span");
-    logo.className = "team-option__logo";
-    logo.setAttribute("aria-hidden", "true");
-    const fallback = document.createElement("span");
-    fallback.textContent = initials(teamLabel(team));
-    logo.appendChild(fallback);
-    const teamId = String(team.team_id || "");
-    const logoUrl = String(team.logo_url || "").trim();
-    if (logoUrl || /^\d+$/.test(teamId)) {
-      const image = document.createElement("img");
-      image.alt = "";
-      image.loading = "lazy";
-      image.referrerPolicy = "no-referrer";
-      image.addEventListener("load", () => { fallback.hidden = true; });
-      image.addEventListener("error", () => { image.remove(); });
-      image.src = logoUrl || `/api/team-logo/${encodeURIComponent(teamId)}`;
-      logo.appendChild(image);
-    }
-    option.appendChild(logo);
+    option.appendChild(pickerLogos.create(team, "team-option__logo", initials(teamLabel(team))));
 
     const copy = document.createElement("span");
     copy.className = "team-option__copy";
@@ -325,7 +308,7 @@
       let data = catalogCache.get(division);
       if (!data) {
         const response = await fetch(
-          `/api/teams?division=${encodeURIComponent(division)}`,
+          `/api/teams?division=${encodeURIComponent(division)}&logo_previews=1`,
           { headers: { Accept: "application/json" }, credentials: "same-origin" }
         );
         data = await response.json();
@@ -337,6 +320,7 @@
         team && team.division === division && /^\d+$/.test(String(team.season_team_id || ""))
       ));
       catalogYear = data.year;
+      pickerLogos.preload(data.logo_sheet);
       combobox.disabled = false;
       catalogStatus.textContent = "";
     } catch (_error) {
