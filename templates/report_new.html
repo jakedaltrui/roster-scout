@@ -73,7 +73,7 @@
   .report-loading__viewport::-webkit-scrollbar { display: none; }
   .report-loading__progress { position: relative; isolation: isolate; margin: 0; padding: 8px 0; list-style: none; text-align: left; }
   .report-loading__progress::before { position: absolute; z-index: -1; top: 26px; bottom: var(--connector-bottom, 26px); left: 13px; width: 1px; background: #e1e2dd; content: ""; }
-  .report-loading__progress::after { position: absolute; z-index: -1; top: var(--activity-top, 56px); right: 0; left: -8px; height: var(--activity-height, 56px); border-radius: 11px; background: #f4f5f2; opacity: 0; transition: top .82s cubic-bezier(.22, 1, .36, 1), height .82s cubic-bezier(.22, 1, .36, 1), opacity .35s ease; content: ""; }
+  .report-loading__progress::after { position: absolute; z-index: -1; top: var(--activity-top, 56px); right: 0; left: -8px; height: var(--activity-height, 56px); border-radius: 11px; background: #f4f5f2; opacity: 0; transition: top 320ms cubic-bezier(.22, 1, .36, 1), height 320ms cubic-bezier(.22, 1, .36, 1), opacity .35s ease; content: ""; }
   .report-loading__progress.is-running::after { opacity: 1; }
   .report-loading__step { position: relative; display: flex; align-items: center; min-height: 56px; gap: 14px; padding-right: 12px; border-radius: 11px; color: #92958e; font-size: 13px; font-weight: 600; transition: color .45s ease; }
   .report-loading__step.is-complete { color: #777b73; }
@@ -221,7 +221,7 @@
       <div class="report-loading__orbit" aria-hidden="true"><span class="report-loading__core"></span></div>
       <div id="report-loading-team" class="report-loading__team"></div>
       <h2 id="report-loading-title" class="report-loading__title">Calling the bullpen for data.</h2>
-      <p class="report-loading__sub">We’re putting your stat sheet together. This may take a minute.</p>
+      <p class="report-loading__sub">We’re putting your stat sheet together.</p>
       <div id="report-loading-meter" class="report-loading__meter" role="progressbar" aria-label="Estimated report progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="8">
         <span class="report-loading__meter-track" aria-hidden="true"><span class="report-loading__meter-fill"></span></span>
         <strong id="report-loading-percent" class="report-loading__meter-percent">8%</strong>

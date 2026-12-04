@@ -29,6 +29,7 @@ class AuditedGame:
     doubleheader_ordinal: int
     result_checksum: str
     venue: str
+    source_conference_game: bool | None = None
 
     @property
     def identity(self) -> str | None:
@@ -149,9 +150,14 @@ def select_conference_games(
         item for item in completed
         if (
             item.season_id != report_season_id
-            or item.conference_evidence_season_id != report_season_id
-            or not item.report_team_conference_id
-            or not item.opponent_conference_id
+            or (
+                item.source_conference_game is None
+                and (
+                    item.conference_evidence_season_id != report_season_id
+                    or not item.report_team_conference_id
+                    or not item.opponent_conference_id
+                )
+            )
         )
     )
     if incomplete:
@@ -162,7 +168,10 @@ def select_conference_games(
         )
     selected = tuple(
         item for item in completed
-        if item.report_team_conference_id == item.opponent_conference_id
+        if item.source_conference_game is True or (
+            item.source_conference_game is None
+            and item.report_team_conference_id == item.opponent_conference_id
+        )
     )
     return _selection(
         status="complete" if schedule_complete else "partial",

@@ -12,9 +12,16 @@ from sqlalchemy.orm import sessionmaker
 
 
 def database_url():
-    value = os.environ.get("DATABASE_URL", "").strip()
+    # Advisory claims need a dedicated session through the whole build.
+    direct = os.environ.get("DATABASE_URL_UNPOOLED", "")
+    if os.environ.get("ROSTER_SCOUT_JOB_BACKEND") == "qstash" and direct.strip():
+        value = direct.strip()
+    else:
+        value = os.environ.get("DATABASE_URL", "").strip()
     if not value:
         raise RuntimeError("DATABASE_URL is required for persistence operations")
+    if value.startswith("postgresql://"):
+        return value.replace("postgresql://", "postgresql+psycopg://", 1)
     return value
 
 

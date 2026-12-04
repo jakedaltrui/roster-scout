@@ -34,13 +34,14 @@
   let selectedTeam = null;
   let catalogYear = null;
   let submitting = false;
-  let loadingProgressController = null;
+  let loadingSequence = null;
   let runStartedAt = null;
+  let activeLoadingStage = null;
   let loadingHeadlineSwapTimer = null;
   let loadingHeadlineAnimation = null;
 
-  const LOADING_STAGE_MOTION_MS = 820;
-  const LOADING_HEADLINE_EXIT_MS = 180;
+  const LOADING_STAGE_MOTION_MS = 320;
+  const LOADING_HEADLINE_EXIT_MS = 75;
 
   const loadingHeadlines = [
     "Opponent locked in.",
@@ -99,6 +100,8 @@
 
   function updateLoadingStage(index, { immediate = false } = {}) {
     const bounded = Math.max(0, Math.min(index, loadingSteps.length - 1));
+    if (!immediate && bounded === activeLoadingStage) return;
+    activeLoadingStage = bounded;
     loadingSteps.forEach((step, position) => {
       step.classList.toggle("is-current", position === bounded);
       step.classList.toggle("is-complete", position < bounded);
@@ -144,30 +147,25 @@
       );
       loadingProgress.classList.add("is-running");
     }
-    updateLoadingStage(1, { immediate: true });
-    let storage = null;
-    try { storage = window.localStorage; } catch (_error) { /* Progress remains available. */ }
     const progressApi = window.RosterScoutReportProgress;
-    loadingProgressController = progressApi.createProgressController({
-      expectedMs: progressApi.readExpectedDuration(storage),
-      onUpdate(percent) {
-        loadingMeter?.style.setProperty("--report-progress-scale", String(percent / 100));
-        loadingMeter?.setAttribute("aria-valuenow", String(percent));
-        if (loadingPercent) loadingPercent.textContent = `${percent}%`;
-        const thresholds = [0, 22, 37, 52, 68, 82, 95];
-        let stage = 1;
-        thresholds.forEach((threshold, index) => {
-          if (percent >= threshold) stage = index + 1;
-        });
-        updateLoadingStage(stage);
+    loadingSequence = progressApi.createLoadingSequence({
+      onStep(index, percent) {
+        updateLoadingStage(index + 1, { immediate: index === 0 });
+        renderLoadingPercent(percent);
       },
     });
-    loadingProgressController.start("queued");
+    loadingSequence.start();
+  }
+
+  function renderLoadingPercent(percent) {
+    loadingMeter?.style.setProperty("--report-progress-scale", String(percent / 100));
+    loadingMeter?.setAttribute("aria-valuenow", String(percent));
+    if (loadingPercent) loadingPercent.textContent = `${percent}%`;
   }
 
   function restoreForm(message) {
-    loadingProgressController?.stop();
-    loadingProgressController = null;
+    loadingSequence?.stop();
+    loadingSequence = null;
     stopLoadingHeadlineTransition();
     submitting = false;
     form.classList.remove("is-loading");
@@ -243,7 +241,8 @@
       .filter((team) => {
         const label = teamLabel(team).toLocaleLowerCase();
         const rawName = String(team.name || "").toLocaleLowerCase();
-        return label.includes(query) || rawName.includes(query);
+        const legacyName = String(team.legacy_display_name || "").toLocaleLowerCase();
+        return label.includes(query) || rawName.includes(query) || legacyName.includes(query);
       })
       .sort((left, right) => {
         const leftName = teamLabel(left).toLocaleLowerCase();
@@ -426,6 +425,7 @@
         return;
       }
       const poller = statusApi.createReportStatusPoller({
+        fastStart: true,
         async fetchStatus() {
           const statusResponse = await fetch(payload.status_url, {
             credentials: "same-origin",
@@ -438,7 +438,7 @@
           return status;
         },
         render(view) {
-          loadingProgressController?.sync(view.state);
+          if (!view.terminal) loadingSequence?.sync(view.state);
           if (view.transient_error && loadingTitle) {
             transitionLoadingHeadline("Still tracking down the numbers.");
           }
@@ -455,8 +455,8 @@
               performance.now() - runStartedAt
             );
           }
-          loadingProgressController?.complete(view.state);
           if (view.state === "failed") {
+            loadingSequence?.stop();
             transitionLoadingHeadline("That run needs another look.");
             window.setTimeout(
               () => window.location.assign(payload.report_url),
@@ -464,10 +464,10 @@
             );
             return;
           }
-          window.setTimeout(
-            () => window.location.assign(payload.report_url),
-            LOADING_STAGE_MOTION_MS
-          );
+          loadingSequence?.complete(() => {
+            renderLoadingPercent(100);
+            window.location.assign(payload.report_url);
+          });
         },
       });
       document.addEventListener("visibilitychange", () => {

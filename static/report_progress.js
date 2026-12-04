@@ -6,13 +6,13 @@
   "use strict";
 
   const STORAGE_KEY = "roster-scout-run-times";
-  const MIN_EXPECTED_MS = 10_000;
+  const MIN_RECORDED_MS = 10_000;
   const MAX_EXPECTED_MS = 180_000;
 
   function boundedExpectedDuration(value) {
     const duration = Number(value);
     if (!Number.isFinite(duration)) return 45_000;
-    return Math.max(MIN_EXPECTED_MS, Math.min(MAX_EXPECTED_MS, duration));
+    return Math.max(MIN_RECORDED_MS, Math.min(MAX_EXPECTED_MS, duration));
   }
 
   function estimatedPercent(elapsedMs, expectedMs, state) {
@@ -44,7 +44,7 @@
       const durations = Array.isArray(saved)
         ? saved
             .filter((value) => Number.isFinite(value)
-              && value >= MIN_EXPECTED_MS && value <= MAX_EXPECTED_MS)
+              && value >= MIN_RECORDED_MS && value <= MAX_EXPECTED_MS)
             .sort((left, right) => left - right)
         : [];
       return durations.length
@@ -58,7 +58,7 @@
   function recordDuration(storage, durationMs) {
     const duration = Number(durationMs);
     if (!storage || !Number.isFinite(duration)
-      || duration < MIN_EXPECTED_MS || duration > MAX_EXPECTED_MS) return false;
+      || duration < MIN_RECORDED_MS || duration > MAX_EXPECTED_MS) return false;
     try {
       const saved = JSON.parse(storage.getItem(STORAGE_KEY) || "[]");
       const durations = Array.isArray(saved) ? saved : [];
@@ -67,6 +67,60 @@
     } catch (_error) {
       return false;
     }
+  }
+
+  function createLoadingSequence({ onStep, schedule = setTimeout, cancel = clearTimeout }) {
+    const milestones = [8, 22, 37, 52, 68, 82, 95];
+    const lastStep = milestones.length - 1;
+    const stageLimit = new Map([["queued", 1], ["collecting", 4], ["saving", lastStep]]);
+    const stepMs = 420;
+    let current = -1;
+    let target = 0;
+    let timer = null;
+    let onFinish = null;
+
+    function queue() {
+      if (timer !== null || current < 0 || (current >= target && !onFinish)) return;
+      timer = schedule(() => {
+        timer = null;
+        if (current < target) {
+          current += 1;
+          onStep(current, milestones[current]);
+          queue();
+        } else if (onFinish) {
+          const finish = onFinish;
+          onFinish = null;
+          finish();
+        }
+      }, stepMs);
+    }
+
+    function stop() {
+      if (timer !== null) cancel(timer);
+      timer = null;
+      current = -1;
+      onFinish = null;
+    }
+
+    return {
+      start() {
+        stop();
+        current = 0;
+        target = stageLimit.get("queued");
+        onStep(current, milestones[current]);
+        queue();
+      },
+      sync(state) {
+        target = Math.max(target, stageLimit.get(state) ?? 0);
+        queue();
+      },
+      complete(finish) {
+        target = lastStep;
+        onFinish = finish;
+        queue();
+      },
+      stop,
+    };
   }
 
   function createProgressController(options = {}) {
@@ -147,6 +201,7 @@
 
   return {
     STORAGE_KEY,
+    createLoadingSequence,
     createProgressController,
     estimatedPercent,
     readExpectedDuration,

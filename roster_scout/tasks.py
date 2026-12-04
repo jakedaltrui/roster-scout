@@ -20,7 +20,11 @@ from .jobs import (
     collect_ncaa_sections,
     run_report_job,
 )
-from .models import ReportSnapshot
+from .enums import PEAR_COLLECTION_CONTRACTS, PEAR_DETAILED_CONTRACT
+from .hosted_jobs import hosted_jobs_enabled, publish_work
+from .models import ReportJob, ReportSnapshot
+from .pearatings_reports import collect_pearatings_sections
+from .pearatings_source import pearatings_enabled
 from .power_bi import PowerBIClient, PowerBIFailure
 from .power_bi_refresh import ensure_dashboard_refresh
 
@@ -35,7 +39,10 @@ def _session_factory():
 
 @lru_cache(maxsize=1)
 def _artifact_store():
-    return artifact_store_from_environ(required=bool(os.environ.get("FLY_APP_NAME")))
+    return artifact_store_from_environ(
+        required=hosted_jobs_enabled() or bool(os.environ.get("FLY_APP_NAME")),
+        session_factory=_session_factory() if hosted_jobs_enabled() else None,
+    )
 
 
 @lru_cache(maxsize=1)
@@ -54,10 +61,19 @@ def _ensure_artifact_id(snapshot_id):
 
 
 def collect_report_sections(job_id, *, cached_sections=frozenset()):
-    """Collect live NCAA evidence for one durable report job."""
-    return collect_ncaa_sections(
-        _session_factory(), job_id, cached_sections=cached_sections
-    )
+    """Route a durable job using its persisted source contract."""
+    session_factory = _session_factory()
+    job_uuid = uuid.UUID(str(job_id))
+    with session_factory() as session:
+        job = session.get(ReportJob, job_uuid)
+        if job is None or job.result_snapshot_id is None:
+            raise DeterministicJobError("schema_validation")
+        contract = session.get(ReportSnapshot, job.result_snapshot_id).collection_contract_version
+    if contract in PEAR_COLLECTION_CONTRACTS:
+        return collect_pearatings_sections(session_factory, job_uuid)
+    if hosted_jobs_enabled():
+        raise DeterministicJobError("source_unavailable")
+    return collect_ncaa_sections(session_factory, job_uuid, cached_sections=cached_sections)
 
 
 @celery_app.task(
@@ -73,6 +89,7 @@ def build_report_job(job_id, generation):
             normalized_job_id,
             generation,
             collector=collect_report_sections,
+            use_pearatings=pearatings_enabled(),
         )
     except RetryableJobError:
         return "retry_scheduled"
@@ -89,7 +106,7 @@ def build_report_job(job_id, generation):
                 )
         provider = _power_bi_client()
         if (
-            snapshot.collection_contract_version == "phase3-detailed-v1"
+            snapshot.collection_contract_version in {"phase3-detailed-v1", PEAR_DETAILED_CONTRACT}
             and provider.configured
             and provider.settings.mode == "live"
         ):
@@ -130,6 +147,8 @@ def dispatch_report_job(job_id, generation):
     """Publish one registered task carrying an opaque UUID and generation."""
     normalized_job_id = str(uuid.UUID(str(job_id)))
     normalized_generation = _validated_generation(generation)
+    if hosted_jobs_enabled():
+        return publish_work("report", normalized_job_id, normalized_generation)
     return build_report_job.apply_async(
         args=(normalized_job_id, normalized_generation)
     )
@@ -140,6 +159,8 @@ def dispatch_snapshot_artifact(artifact_id, attempt):
     normalized_attempt = int(attempt)
     if normalized_attempt < 1 or normalized_attempt > 10:
         raise ValueError("artifact attempt must be from 1 to 10")
+    if hosted_jobs_enabled():
+        return publish_work("artifact", normalized_artifact_id, normalized_attempt)
     return build_snapshot_artifact.apply_async(
         args=(normalized_artifact_id, normalized_attempt)
     )

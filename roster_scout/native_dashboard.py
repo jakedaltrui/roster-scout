@@ -7,7 +7,14 @@ import uuid
 
 from sqlalchemy import func, select
 
+from .metric_constants import (
+    SOURCE_PACKAGE,
+    SOURCE_VERSION,
+    fip_constants,
+    woba_constants,
+)
 from .metrics import aggregate_compatible_counts, calculate_metric
+from .pearatings_source import PEAR_PARSER_VERSION
 from .models import (
     BattingFact,
     BattingGameLogFact,
@@ -16,14 +23,18 @@ from .models import (
     PitchingFact,
     PitchingGameLogFact,
     PlayerTeamSeason,
+    Report,
     ReportJob,
     ReportSection,
     ReportSnapshot,
     ScopedBattingFact,
     ScopedFieldingFact,
     ScopedPitchingFact,
+    SourceRecord,
     StatisticScope,
     StatisticScopeGame,
+    Season,
+    TeamSeason,
 )
 
 
@@ -125,11 +136,25 @@ def _aggregate(rows):
 
 def _available_metric(rows, code):
     """Aggregate only the published rows that can support one exact metric."""
-    compatible = tuple(
+    compatible = _compatible_metric_counts(rows, code)
+    return _metric(code, _aggregate(compatible))
+
+
+def _compatible_metric_counts(rows, code):
+    """Return only rows that independently support the requested metric."""
+    return tuple(
         counts for counts in rows
         if calculate_metric(code, counts).status == "available"
     )
-    return _metric(code, _aggregate(compatible))
+
+
+def _metric_sample(rows, code, sample_key, unit):
+    """Expose the published sample behind a metric, never a guessed denominator."""
+    compatible = _compatible_metric_counts(rows, code)
+    counts = _aggregate(compatible)
+    result = calculate_metric(code, counts)
+    value = result.sample.get(sample_key) if result.status == "available" else None
+    return {"value": value, "unit": unit}
 
 
 def _available_xbh_rate(rows):
@@ -142,6 +167,32 @@ def _available_fielding_percentage(rows):
         counts for counts in rows if _fielding_percentage(counts) is not None
     )
     return _fielding_percentage(_aggregate(compatible))
+
+
+def _benchmark_projection(year, division):
+    """Return only verified, exact division-season baselines we can defend."""
+    try:
+        batting = woba_constants(year, division)
+        pitching = fip_constants(year, division)
+    except (TypeError, ValueError):
+        return None
+    if batting is None and pitching is None:
+        return None
+    normalized_division = (
+        batting.division if batting is not None else pitching.division
+    )
+    metrics = {}
+    if batting is not None:
+        metrics["obp"] = _json_number(batting.values["league_obp"], places=4)
+    if pitching is not None:
+        metrics["era"] = _json_number(pitching.values["league_era"], places=4)
+    return {
+        "year": int(year),
+        "division": normalized_division,
+        "label": f"{int(year)} D{normalized_division} average",
+        "source": f"{SOURCE_PACKAGE} {SOURCE_VERSION}",
+        "metrics": metrics,
+    }
 
 
 def _fielding_percentage(counts):
@@ -436,6 +487,7 @@ def _scope_projection(
         "games": games,
         "metrics": {
             "ops": _available_metric(batting_counts, "ops"),
+            "obp": _available_metric(batting_counts, "obp"),
             "strikeoutRate": _available_metric(
                 batting_counts, "batting_k_pct"
             ),
@@ -447,6 +499,38 @@ def _scope_projection(
             "bbPer9": _available_metric(pitching_counts, "bb_per_9"),
             "fielding": _available_fielding_percentage(fielding_counts),
         },
+        "metricSamples": {
+            "ops": _metric_sample(batting_counts, "ops", "pa", "PA"),
+            "obp": _metric_sample(batting_counts, "obp", "pa", "PA"),
+            "strikeoutRate": _metric_sample(
+                batting_counts, "batting_k_pct", "pa", "PA"
+            ),
+            "walkRate": _metric_sample(
+                batting_counts, "batting_bb_pct", "pa", "PA"
+            ),
+            "xbhRate": {
+                "value": _aggregate(tuple(
+                    counts for counts in batting_counts
+                    if _xbh_rate(counts) is not None
+                )).get("at_bats"),
+                "unit": "AB",
+            },
+            "whip": _metric_sample(pitching_counts, "whip", "outs", "outs"),
+            "era": _metric_sample(pitching_counts, "era", "outs", "outs"),
+            "kPer9": _metric_sample(
+                pitching_counts, "k_per_9", "outs", "outs"
+            ),
+            "bbPer9": _metric_sample(
+                pitching_counts, "bb_per_9", "outs", "outs"
+            ),
+            "fielding": {
+                "value": _aggregate(tuple(
+                    counts for counts in fielding_counts
+                    if _fielding_percentage(counts) is not None
+                )).get("total_chances"),
+                "unit": "TC",
+            },
+        },
         "hittingLeaders": _hitting_leaders(batting_rows, players),
         "pitchingLeaders": _pitching_leaders(pitching_rows, players),
         "fieldingLeaders": _fielding_leaders(fielding_rows, players),
@@ -455,7 +539,7 @@ def _scope_projection(
 
 
 def _recent_games(session, organization_id, snapshot_id, *, scope_code="full_season"):
-    query = select(Game).where(
+    query = select(Game, SourceRecord).join(SourceRecord, SourceRecord.id == Game.source_record_id).where(
         Game.organization_id == organization_id,
         Game.snapshot_id == snapshot_id,
         Game.status == "completed",
@@ -491,9 +575,17 @@ def _recent_games(session, organization_id, snapshot_id, *, scope_code="full_sea
             .order_by(StatisticScopeGame.membership_ordinal.desc())
             .limit(10)
         )
-    games = tuple(session.scalars(query))
+    games = tuple(session.execute(query))
     result = []
-    for game in reversed(games):
+    for game, source in reversed(games):
+        if source.parser_version == PEAR_PARSER_VERSION:
+            result.append({
+                "date": game.game_date.isoformat(),
+                "result": game.result_code,
+                "scored": source.raw_values.get("runs_scored"),
+                "allowed": source.raw_values.get("runs_allowed"),
+            })
+            continue
         scored = session.scalar(
             select(func.sum(BattingGameLogFact.runs)).where(
                 BattingGameLogFact.organization_id == organization_id,
@@ -575,6 +667,22 @@ def load_native_dashboard(session, *, organization_id, report_id, snapshot_id):
     if snapshot is None:
         raise NativeDashboardNotFound("snapshot dashboard unavailable")
 
+    report_scope = session.execute(
+        select(Season.year, TeamSeason.division)
+        .select_from(Report)
+        .join(TeamSeason, TeamSeason.id == Report.team_season_id)
+        .join(Season, Season.id == TeamSeason.season_id)
+        .where(
+            Report.id == report_id,
+            Report.organization_id == organization_id,
+        )
+    ).one_or_none()
+    benchmarks = (
+        _benchmark_projection(report_scope.year, report_scope.division)
+        if report_scope is not None
+        else None
+    )
+
     player_rows = tuple(
         session.scalars(
             select(PlayerTeamSeason).where(
@@ -625,6 +733,7 @@ def load_native_dashboard(session, *, organization_id, report_id, snapshot_id):
         "publishedAt": snapshot.published_at.isoformat(),
         "status": snapshot.status,
         "readiness": readiness,
+        "benchmarks": benchmarks,
         "roster": [
             {
                 "id": str(row.id),

@@ -1,0 +1,17 @@
+/.agents/
+/.cache/
+/.codex/
+/.env*
+/.git/
+/.planning/
+/.venv/
+/.browserless-token
+/brag-output/
+/docs/
+/outputs/
+/powerbi/
+/tests/
+*.docx
+*credentials*.json
+client_secrets.json
+token.json

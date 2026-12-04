@@ -26,6 +26,53 @@
     return number(value, 3);
   }
 
+  function sampleText(sample) {
+    if (!sample || sample.value === null || sample.value === undefined) return "";
+    if (sample.unit === "outs") return `${innings(sample.value)} IP sample`;
+    return `${Number(sample.value).toLocaleString("en-US")} ${sample.unit} sample`;
+  }
+
+  function isFiniteMetric(value) {
+    return value !== null && value !== undefined && Number.isFinite(Number(value));
+  }
+
+  function updateBenchmarks(root, dashboard, scope, scopeKey) {
+    const section = root.querySelector("[data-dashboard-benchmarks]");
+    if (!section) return;
+    const benchmark = dashboard.benchmarks;
+    const metrics = benchmark?.metrics || {};
+    const supported = scopeKey === "full_season" && ["obp", "era"].some(function (key) {
+      return isFiniteMetric(scope.metrics[key]) && isFiniteMetric(metrics[key]);
+    });
+    section.hidden = !supported;
+    if (!supported) return;
+    const label = section.querySelector("[data-dashboard-benchmark-label]");
+    if (label) label.textContent = `${benchmark.label} · ${benchmark.source}`;
+    const scales = { obp: 0.6, era: 12 };
+    section.querySelectorAll("[data-dashboard-benchmark]").forEach(function (item) {
+      const key = item.dataset.dashboardBenchmark;
+      const teamValue = Number(scope.metrics[key]);
+      const averageValue = Number(metrics[key]);
+      const available = isFiniteMetric(scope.metrics[key]) && isFiniteMetric(metrics[key]);
+      item.hidden = !available;
+      if (!available) return;
+      const maximum = scales[key];
+      const teamMarker = item.querySelector("[data-dashboard-benchmark-team]");
+      const averageMarker = item.querySelector("[data-dashboard-benchmark-average]");
+      const summary = item.querySelector("[data-dashboard-benchmark-summary]");
+      const track = item.querySelector(".dashboard-benchmark__track");
+      const teamText = metricText(key, teamValue);
+      const averageText = metricText(key, averageValue);
+      if (teamMarker) teamMarker.style.left = `${Math.min(100, Math.max(0, teamValue / maximum * 100))}%`;
+      if (averageMarker) averageMarker.style.left = `${Math.min(100, Math.max(0, averageValue / maximum * 100))}%`;
+      if (summary) summary.textContent = `Team ${teamText} · Average ${averageText}`;
+      if (track) track.setAttribute(
+        "aria-label",
+        `${key === "obp" ? "Team on-base percentage" : "Staff earned run average"} ${teamText}; ${benchmark.label} ${averageText}; fixed scale zero to ${maximum}`
+      );
+    });
+  }
+
   function chartPoints(values, maximum) {
     const available = values.map(function (value, index) {
       return { value: value, index: index };
@@ -315,6 +362,10 @@
       const key = element.dataset.dashboardMetric;
       element.textContent = metricText(key, scope.metrics[key]);
     });
+    root.querySelectorAll("[data-dashboard-sample]").forEach(function (element) {
+      const key = element.dataset.dashboardSample;
+      element.textContent = sampleText(scope.metricSamples?.[key]);
+    });
     root.querySelectorAll("[data-dashboard-rate]").forEach(function (element) {
       const key = element.dataset.dashboardRate;
       const value = scope.metrics[key];
@@ -345,6 +396,7 @@
     renderFielding(root, scope.fieldingLeaders || []);
     renderPlayer(root, scope.players || [], root.dataset.selectedPlayer);
     updateTrend(root, scope.trend || []);
+    updateBenchmarks(root, dashboard, scope, scopeKey);
     const canvas = root.querySelector(".dashboard-native");
     if (canvas) {
       canvas.classList.remove("is-updating");

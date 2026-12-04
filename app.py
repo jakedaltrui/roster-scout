@@ -58,6 +58,7 @@ from roster_scout.workbooks import (
     create_workbook as create_canonical_workbook,
     load_ncaa_logo_png,
     logo_palette as canonical_logo_palette,
+    workbook_branding,
     workbook_download_name,
 )
 from roster_scout.identity import (
@@ -65,6 +66,7 @@ from roster_scout.identity import (
     IdentityFailure,
     WorkOSIdentityProvider,
 )
+from roster_scout.hosted_jobs import hosted_jobs_enabled, register_hosted_jobs
 from roster_scout.jobs import drain_report_dispatch_outbox
 from roster_scout.institution_registry import identity_for_verified_email
 from roster_scout.models import Account
@@ -92,12 +94,29 @@ from roster_scraper import (
     scrape_ncaa_by_name,
     split_roster,
 )
-
-
-from roster_scout.team_logos import archive_logo_png, archive_logo_preview, archive_logo_webp, bundled_team_logo, picker_logo_sheets, picker_sheet_preview
+from roster_scout.pearatings_source import PearSourceError, pearatings_enabled
+from roster_scout.pearatings_teams import load_pear_workbook_summary, pear_roster_context, pear_team_logo
+from roster_scout.team_logos import (
+    archive_logo_png,
+    archive_logo_preview,
+    archive_logo_webp,
+    bundled_team_logo,
+    picker_logo_sheets,
+    picker_sheet_preview,
+)
 
 
 app = Flask(__name__)
+
+
+def _hosted_runtime():
+    return (
+        hosted_jobs_enabled()
+        or os.environ.get("VERCEL") == "1"
+        or bool(os.environ.get("FLY_APP_NAME", "").strip())
+    )
+
+
 app.jinja_env.globals["institution_identity"] = identity_for_verified_email
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 app.config["WTF_CSRF_CHECK_DEFAULT"] = False
@@ -160,7 +179,7 @@ def _valid_workos_cookie_password(value: str) -> bool:
 
 def _identity_configuration():
     """Return provider, CSRF signing key, and deterministic readiness status."""
-    hosted = bool(os.environ.get("FLY_APP_NAME", "").strip())
+    hosted = _hosted_runtime()
     mode = os.environ.get(
         "ROSTER_SCOUT_IDENTITY_MODE",
         "workos" if hosted else "fake",
@@ -208,14 +227,11 @@ _AUTH_VERIFICATION_STATUS = (
 app.secret_key = _SESSION_SIGNING_KEY
 
 try:
-    _ARTIFACT_STORE = artifact_store_from_environ(
-        required=bool(os.environ.get("FLY_APP_NAME", "").strip())
-    )
+    _ARTIFACT_STORE = artifact_store_from_environ(required=_hosted_runtime())
 except ArtifactStorageConfigurationError:
     _ARTIFACT_STORE = None
 _ARTIFACT_CONFIGURATION_READY = (
-    _ARTIFACT_STORE is not None
-    or not bool(os.environ.get("FLY_APP_NAME", "").strip())
+    _ARTIFACT_STORE is not None or not _hosted_runtime()
 )
 
 _DOWNLOAD_ACK_PURPOSE = "roster-scout-workbook-download-v1"
@@ -371,7 +387,7 @@ def _configure_download_acknowledgements(
     if web_concurrency <= 0:
         raise RuntimeError("WEB_CONCURRENCY must be a positive integer.")
 
-    hosted_production = bool(os.environ.get("FLY_APP_NAME", "").strip())
+    hosted_production = _hosted_runtime()
     shared_secret_required = hosted_production or web_concurrency > 1
     configured_origin = os.environ.get("ROSTER_SCOUT_PUBLIC_ORIGIN", "")
     if not configured_origin.strip():
@@ -405,6 +421,7 @@ def _configure_download_acknowledgements(
     _DOWNLOAD_ACK_SERIALIZER,
     _DOWNLOAD_ACK_PUBLIC_ORIGIN,
 ) = _configure_download_acknowledgements()
+app.config["ROSTER_SCOUT_HOSTED_ORIGIN"] = _DOWNLOAD_ACK_PUBLIC_ORIGIN
 
 
 def _download_ack_payload(download_event_id: str) -> dict[str, str]:
@@ -657,7 +674,8 @@ def add_security_headers(response):
     """Apply a conservative browser policy to every response."""
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    # Flask-WTF checks the referrer on protected HTTPS form submissions.
+    response.headers.setdefault("Referrer-Policy", "same-origin")
     response.headers.setdefault(
         "Permissions-Policy",
         "camera=(), geolocation=(), microphone=(), payment=(), usb=()",
@@ -812,6 +830,7 @@ register_report_routes(
         _ARTIFACT_STORE.read if _ARTIFACT_STORE is not None else None
     ),
 )
+register_hosted_jobs(app, session_factory=_report_session_factory)
 
 
 _PUBLIC_ENDPOINTS = frozenset({
@@ -832,6 +851,8 @@ _PUBLIC_ENDPOINTS = frozenset({
     "auth.magic_verify",
     "auth.error",
 })
+if hosted_jobs_enabled():
+    _PUBLIC_ENDPOINTS |= frozenset({"hosted_report_worker", "hosted_report_maintenance"})
 _ACCOUNT_ONLY_ENDPOINTS = frozenset({
     "auth.no_membership",
     "auth.logout",
@@ -959,7 +980,11 @@ def _record_workbook_download(event_key):
 @app.route("/readyz")
 def readyz():
     """Fail closed until persisted failure-evidence purge health is ready."""
-    if not _AUTH_CONFIGURATION_READY or not _ARTIFACT_CONFIGURATION_READY:
+    queue_ready = not hosted_jobs_enabled() or all(
+        os.environ.get(key, "").strip()
+        for key in ("PEAR_API_KEY", "QSTASH_TOKEN", "ROSTER_SCOUT_WORKER_TOKEN")
+    )
+    if not (_AUTH_CONFIGURATION_READY and _ARTIFACT_CONFIGURATION_READY and queue_ready):
         return jsonify({
             "status": "not_ready",
             "configuration": "unavailable",
@@ -1152,6 +1177,7 @@ def _team_logo_response(logo, mimetype="image/png"):
 @app.route("/api/team-logo/<team_id>")
 def team_logo(team_id):
     division = request.args.get("division", "").lower()
+    season = request.args.get("season", "")
     if not team_id.isascii() or not team_id.isdigit() or len(team_id) > (12 if division else 6):
         return "", 404
     accepted = request.accept_mimetypes
@@ -1161,6 +1187,16 @@ def team_logo(team_id):
             return _team_logo_response(logo, "image/webp")
     if logo := archive_logo_png(team_id) or bundled_team_logo(team_id, division, "PNG"):
         return _team_logo_response(logo)
+    if pearatings_enabled() and division in {"d1", "d2", "d3"} and re.fullmatch(r"[0-9]{4}", season):
+        try:
+            team = next((item for item in list_ncaa_teams(division, int(season)) if (
+                str(item.get("team_id") or item.get("season_team_id")) == team_id
+            )), None)
+            if team and team.get("pear_team_name"):
+                logo = pear_team_logo(team["pear_team_name"], division)
+                return _team_logo_response(logo)
+        except (NcaaError, PearSourceError, OSError, ValueError):
+            pass
     try:
         logo = _ncaa_logo_png(team_id)
     except (requests.RequestException, OSError, ValueError, UnidentifiedImageError):
@@ -1199,6 +1235,8 @@ def scrape():
 
     if division not in _ALLOWED_DIVISIONS:
         return _json_error("Choose D1, D2, D3, or JUCO.", 400)
+    if hosted_jobs_enabled() and division == "juco":
+        return _json_error("Choose D1, D2, or D3.", 400)
     if season_team_id and (
         not season_team_id.isascii() or not season_team_id.isdigit()
     ):
@@ -1276,7 +1314,19 @@ def scrape():
 
         hitters, pitchers = split_roster(rows)
         branding = None
-        if division in {"d1", "d2", "d3"}:
+        pear_context = next((
+            source_context
+            for row in rows for url in row.get("_source_urls", ())
+            if (source_context := pear_roster_context(url))
+        ), None)
+        if pear_context:
+            branding = workbook_branding(
+                school_name=team_label, generated_on=date.today(), team_id=body.get("team_id"),
+                pear_identity=pear_context[:2],
+            )
+            branding["source_credit"] = "PEARatings"
+            branding["team_summary"] = load_pear_workbook_summary(*pear_context)
+        elif division in {"d1", "d2", "d3"}:
             branding = _ncaa_workbook_branding(body, team_label)
         workbook_bytes = _create_workbook(hitters, pitchers, branding=branding)
         filename = workbook_download_name(team_label)
@@ -1313,6 +1363,12 @@ def scrape():
         response.status_code = 503
         response.headers["Retry-After"] = "30"
         return response
+    except PearSourceError as exc:
+        status = 503 if exc.retryable or exc.category in {"pear_authentication", "pear_tier_required"} else 502
+        response, _ = _json_error(str(exc), status)
+        if exc.retry_after is not None:
+            response.headers["Retry-After"] = str(exc.retry_after)
+        return response, status
     except (NcaaError, ValueError) as exc:
         return _json_error(str(exc), 502)
     except requests.RequestException:

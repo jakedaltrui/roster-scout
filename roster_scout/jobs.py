@@ -23,7 +23,9 @@ from roster_scraper import NCAA_PARSER_VERSION
 from usage_limits import BrowserCapacityExceeded
 
 from .database import session_advisory_heartbeat, session_advisory_lock
-from .enums import BUILD_PROFILES
+from .enums import (
+    BUILD_PROFILES, PEAR_COLLECTION_CONTRACTS, PEAR_DETAILED_CONTRACT, PEAR_QUICK_CONTRACT,
+)
 from .models import (
     BattingGameLogFact,
     BattingFact,
@@ -61,6 +63,7 @@ from .collection_control import (
     CollectionDeadlineExceeded,
     remaining_timeout_seconds,
 )
+from .pearatings_source import PEAR_PARSER_VERSION
 from .snapshots import SnapshotPublicationError, publish_snapshot
 from .repositories import (
     acknowledge_report_dispatch,
@@ -178,6 +181,11 @@ SAFE_FAILURE_MESSAGES = {
     "unexpected": "The report build failed unexpectedly.",
     "retry_exhausted": "The report build exhausted its retry limit.",
     "collection_timeout": "The report build exceeded its collection time limit.",
+    "pear_authentication": "PEARatings did not accept the configured key.",
+    "pear_tier_required": "PEARatings player data requires a Plus or higher plan.",
+    "pear_rate_limit": "PEARatings request limit reached. Please try again later.",
+    "pear_data_unavailable": "PEARatings has no season stats for the selected team and year.",
+    "pear_unavailable": "PEARatings temporarily could not supply data for this report.",
 }
 
 _SAFE_LEDGER_TOKEN = re.compile(r"^[a-z0-9][a-z0-9:_-]{0,199}$")
@@ -436,9 +444,10 @@ def _reserve_job_live_pages(
 class RetryableJobError(RuntimeError):
     """Safe signal for PostgreSQL to schedule a later job generation."""
 
-    def __init__(self, category, message=None, *, evidence=None):
+    def __init__(self, category, message=None, *, evidence=None, retry_after=None):
         self.category = category
         self.evidence = evidence
+        self.retry_after = retry_after
         super().__init__(message or SAFE_FAILURE_MESSAGES[category])
 
 
@@ -1237,7 +1246,7 @@ def accept_report_job(
         return session.get(ReportJob, job_id)
 
 
-def _new_or_existing_snapshot(session, job):
+def _new_or_existing_snapshot(session, job, *, use_pearatings=False):
     if job.result_snapshot_id is not None:
         return session.get(ReportSnapshot, job.result_snapshot_id)
     previous = session.scalar(
@@ -1249,16 +1258,16 @@ def _new_or_existing_snapshot(session, job):
         .order_by(ReportSnapshot.published_at.desc())
         .limit(1)
     )
+    quick, detailed = (
+        (PEAR_QUICK_CONTRACT, PEAR_DETAILED_CONTRACT) if use_pearatings
+        else ("quick-season-v1", "phase3-detailed-v1")
+    )
     snapshot = ReportSnapshot(
         organization_id=job.organization_id,
         report_id=job.report_id,
         predecessor_snapshot_id=previous.id if previous else None,
         schema_version=SCHEMA_VERSION,
-        collection_contract_version=(
-            "quick-season-v1"
-            if job.build_profile == "quick"
-            else "phase3-detailed-v1"
-        ),
+        collection_contract_version=quick if job.build_profile == "quick" else detailed,
         created_by_account_id=job.requested_by_account_id,
     )
     session.add(snapshot)
@@ -1623,10 +1632,14 @@ def _persist_sections(session, job, snapshot, sections):
             select(ReportSection).where(ReportSection.snapshot_id == snapshot.id)
         )
     }
+    parser_version = (
+        PEAR_PARSER_VERSION if snapshot.collection_contract_version in PEAR_COLLECTION_CONTRACTS
+        else PARSER_VERSION
+    )
     for collected in sections:
         if collected.status == "complete" and (
             collected.schema_version != SCHEMA_VERSION
-            or collected.parser_version != PARSER_VERSION
+            or collected.parser_version != parser_version
         ):
             raise DeterministicJobError("schema_validation")
         section = existing.get(collected.name)
@@ -2382,6 +2395,10 @@ def _schedule_row_to_audited(row, *, season_id):
         doubleheader_ordinal=ordinal,
         result_checksum=row.get("result_sha256") or "",
         venue=row.get("venue"),
+        source_conference_game=(
+            row.get("source_conference_game")
+            if isinstance(row.get("source_conference_game"), bool) else None
+        ),
     )
 
 
@@ -2533,7 +2550,7 @@ def _persist_schedule_scopes(session, job, snapshot, sections, identities):
             game_date=item.game_date,
             completed_at=item.completed_at,
             status=item.status,
-            result_code=None,
+            result_code=record.raw_values.get("result_code"),
             result_sha256=item.result_checksum,
             opponent_team_id=item.opponent_team_id,
             opponent_season_team_id=opponent_season_team_id,
@@ -2812,6 +2829,8 @@ def _record_failure(
                     else lambda base: random.uniform(0, base)
                 ),
             )
+            if error.retry_after is not None:
+                delay = max(delay, error.retry_after)
             ensure_report_dispatch(
                 session,
                 job,
@@ -2849,7 +2868,7 @@ def _validated_generation(generation):
     return generation
 
 
-def run_report_job(session_factory, job_id, generation=None, *, collector):
+def run_report_job(session_factory, job_id, generation=None, *, collector, use_pearatings=False):
     """Run or safely replay one accepted job using caller-injected collection."""
     job_id = uuid.UUID(str(job_id))
     if generation is not None:
@@ -2973,7 +2992,11 @@ def run_report_job(session_factory, job_id, generation=None, *, collector):
                     job.id,
                     generation=delivery_generation,
                 )
-                snapshot = _new_or_existing_snapshot(session, job)
+                snapshot = _new_or_existing_snapshot(session, job, use_pearatings=use_pearatings)
+            pear_snapshot = (
+                snapshot is not None
+                and snapshot.collection_contract_version in PEAR_COLLECTION_CONTRACTS
+            )
         if exhausted:
             raise DeterministicJobError("retry_exhausted")
 
@@ -2985,24 +3008,17 @@ def run_report_job(session_factory, job_id, generation=None, *, collector):
                     sections = collector(
                         str(job_id), cached_sections=frozenset(cached)
                     )
-            with claimed_sessions.begin() as session:
-                job = session.scalar(
-                    select(ReportJob).where(ReportJob.id == job_id).with_for_update()
-                )
-                if job.status in {"ready", "partial"}:
-                    return session.get(ReportSnapshot, job.result_snapshot_id)
-                snapshot = session.get(ReportSnapshot, job.result_snapshot_id)
-                _persist_sections(session, job, snapshot, sections)
-                collected_times = [
-                    item.collected_at
-                    for item in sections
-                    if item.collected_at is not None
-                ]
-                if collected_times:
-                    snapshot.source_collected_at = min(collected_times)
+            if not pear_snapshot:
+                # NCAA evidence survives a worker loss before canonical publication.
+                with claimed_sessions.begin() as session:
+                    job = session.scalar(
+                        select(ReportJob).where(ReportJob.id == job_id).with_for_update()
+                    )
+                    if job.status in {"ready", "partial"}:
+                        return session.get(ReportSnapshot, job.result_snapshot_id)
+                    snapshot = session.get(ReportSnapshot, job.result_snapshot_id)
+                    _persist_collected_evidence(session, job, snapshot, sections)
 
-            # Exact source evidence commits before typed facts/publication. A worker
-            # loss after this boundary can reuse only these same-job, versioned rows.
             with claimed_sessions.begin() as session:
                 job = session.scalar(
                     select(ReportJob).where(ReportJob.id == job_id).with_for_update()
@@ -3010,6 +3026,9 @@ def run_report_job(session_factory, job_id, generation=None, *, collector):
                 if job.status in {"ready", "partial"}:
                     return session.get(ReportSnapshot, job.result_snapshot_id)
                 snapshot = session.get(ReportSnapshot, job.result_snapshot_id)
+                if pear_snapshot:
+                    _persist_collected_evidence(session, job, snapshot, sections)
+                    session.flush()
                 _persist_canonical(session, job, snapshot, sections)
                 published = publish_snapshot(session, snapshot.id)
                 from .artifacts import ensure_snapshot_workbook_artifact
@@ -3084,6 +3103,13 @@ def run_report_job(session_factory, job_id, generation=None, *, collector):
                 classified,
             )
             raise safe_error from None
+
+
+def _persist_collected_evidence(session, job, snapshot, sections):
+    _persist_sections(session, job, snapshot, sections)
+    collected_times = [item.collected_at for item in sections if item.collected_at is not None]
+    if collected_times:
+        snapshot.source_collected_at = min(collected_times)
 
 
 def collect_ncaa_sections(session_factory, job_id, *, cached_sections=frozenset()):

@@ -2273,6 +2273,14 @@ class FailureEvidence(UUIDPrimaryKey, Timestamped, Base):
     )
 
 
+class WorkbookObject(Base):
+    """Private workbook bytes for deployments with PostgreSQL storage."""
+
+    __tablename__ = "workbook_objects"
+    storage_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    payload: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
 class ProductUsageEvent(UUIDPrimaryKey, Base):
     """Minimal aggregate-only event ledger; never stores fallback identity data."""
 

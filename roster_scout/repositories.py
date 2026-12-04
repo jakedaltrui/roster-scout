@@ -81,9 +81,9 @@ def get_ready_artifact_for_snapshot(
     snapshot_id,
     artifact_id,
 ):
-    """Resolve one exact published snapshot artifact inside its full tenant scope."""
-    return session.scalar(
-        select(ReportArtifact)
+    """Resolve one exact published snapshot artifact and its publication date."""
+    return session.execute(
+        select(ReportArtifact, ReportSnapshot.published_at)
         .join(
             ReportSnapshot,
             (
@@ -105,7 +105,7 @@ def get_ready_artifact_for_snapshot(
             ReportSnapshot.id == snapshot_id,
             ReportSnapshot.status.in_(PUBLISHED_SNAPSHOT_STATUSES),
         )
-    )
+    ).one_or_none()
 
 
 def count_reports_for_organization(session, organization_id):

@@ -41,7 +41,6 @@ from roster_scout.collection_control import (
     remaining_timeout_seconds,
     run_with_deadline,
 )
-
 from roster_scout.team_logos import archive_logo_ids
 
 # ── Constants ──────────────────────────────────────────────────────────────────
@@ -1526,6 +1525,12 @@ def list_ncaa_teams(division, year: int | None = None) -> list[dict]:
         for team in teams:
             if team["name"] in display_overrides:
                 team["display_name"] = display_overrides[team["name"]]
+    from roster_scout.pearatings_source import pearatings_enabled
+
+    if pearatings_enabled():
+        from roster_scout.pearatings_teams import apply_pear_team_catalog
+
+        apply_pear_team_catalog(teams, f"d{division_num}", year)
     logo_ids = archive_logo_ids()
     for team in teams:
         identifier = team["team_id"]
@@ -2766,12 +2771,21 @@ def _rate(value: str) -> str:
         return value
 
 
-def _normalize_ncaa_players(batting: list[dict], pitching: list[dict]) -> list[dict]:
+def _normalize_ncaa_players(
+    batting: list[dict], pitching: list[dict], *, require_complete_counts=False,
+) -> list[dict]:
     def player_key(row: dict) -> str:
         player_id = row.get("_player_id")
         if player_id:
             return f"id:{player_id}"
+        if row.get("_roster_key"):
+            return f"row:{row['_roster_key']}"
         return f"name:{_normalize_school_name(_stat(row, 'Player'))}"
+
+    def calculated_from(calculate, *values):
+        if require_complete_counts and not all(values):
+            return ""
+        return calculate(*values)
 
     bat_by_key = {player_key(row): row for row in batting}
     pit_by_key = {player_key(row): row for row in pitching}
@@ -2809,9 +2823,9 @@ def _normalize_ncaa_players(batting: list[dict], pitching: list[dict]) -> list[d
             "Grad Year": class_to_grad_year(year) if year else "",
             "Hometown": "",
             "High School": "",
-            "AVG": _rate(_stat(bat, "BA", "AVG")) or calc_avg(hits, ab),
-            "OBP": _rate(_stat(bat, "OBPct", "OBP")) or calc_obp(hits, walks, hbp, ab, sf),
-            "SLG": _rate(_stat(bat, "SlgPct", "SLG")) or calc_slg(hits, doubles, triples, home_runs, ab),
+            "AVG": _rate(_stat(bat, "BA", "AVG")) or calculated_from(calc_avg, hits, ab),
+            "OBP": _rate(_stat(bat, "OBPct", "OBP")) or calculated_from(calc_obp, hits, walks, hbp, ab, sf),
+            "SLG": _rate(_stat(bat, "SlgPct", "SLG")) or calculated_from(calc_slg, hits, doubles, triples, home_runs, ab),
             "AB": ab,
             "H": hits,
             "2B": doubles,
@@ -2821,8 +2835,8 @@ def _normalize_ncaa_players(batting: list[dict], pitching: list[dict]) -> list[d
             "BB": walks,
             "H_SO": _stat(bat, "K", "SO"),
             "SB": _stat(bat, "SB"),
-            "ERA": _stat(pit, "ERA") or calc_era(earned_runs, ip),
-            "WHIP": _stat(pit, "WHIP") or calc_whip(pitching_walks, pitching_hits, ip),
+            "ERA": _stat(pit, "ERA") or calculated_from(calc_era, earned_runs, ip),
+            "WHIP": _stat(pit, "WHIP") or calculated_from(calc_whip, pitching_walks, pitching_hits, ip),
             "W": _stat(pit, "W"),
             "L": _stat(pit, "L"),
             "SV": _stat(pit, "SV"),
@@ -2847,7 +2861,7 @@ def _normalize_ncaa_players(batting: list[dict], pitching: list[dict]) -> list[d
 
 
 def normalize_ncaa_players(
-    batting: list[dict], pitching: list[dict]
+    batting: list[dict], pitching: list[dict], *, require_complete_counts=False,
 ) -> list[dict]:
     """Return the canonical player rows used by the immediate workbook flow.
 
@@ -2855,7 +2869,7 @@ def normalize_ncaa_players(
     Exposing this normalization boundary lets those stored rows pass through the
     same merge, derived-stat, and identity behavior as a homepage download.
     """
-    return _normalize_ncaa_players(batting, pitching)
+    return _normalize_ncaa_players(batting, pitching, require_complete_counts=require_complete_counts)
 
 
 def _source_rows(
@@ -3542,10 +3556,10 @@ def scrape_ncaa_by_name(
     year: int | None = None,
     force_refresh: bool = False,
 ) -> tuple:
-    """Resolve a name and scrape NCAA D1/D2/D3 stats (compatibility path)."""
+    """Resolve a name and collect NCAA D1/D2/D3 stats (compatibility path)."""
     year = year or _current_ncaa_year()
     team = _find_ncaa_team(team_name, division=division, year=year)
-    return _scrape_ncaa_team(team, year, force_refresh=force_refresh)
+    return _collect_compatibility_roster(team, year, force_refresh=force_refresh)
 
 
 def scrape_ncaa_by_id(
@@ -3561,6 +3575,14 @@ def scrape_ncaa_by_id(
         division=division,
         year=year,
     )
+    return _collect_compatibility_roster(team, year, force_refresh=force_refresh)
+
+
+def _collect_compatibility_roster(team, year, *, force_refresh):
+    from roster_scout.pearatings_source import pearatings_enabled, scrape_pearatings_team
+
+    if pearatings_enabled():
+        return scrape_pearatings_team(team, year)
     return _scrape_ncaa_team(team, year, force_refresh=force_refresh)
 
 

@@ -6,7 +6,7 @@
   <span class="report-team">
     <span class="report-team__logo" data-team-logo aria-hidden="true">
       <span data-team-logo-fallback>{{ name_parts[0][0] }}{% if name_parts|length > 1 %}{{ name_parts[-1][0] }}{% endif %}</span>
-      <img src="{{ catalog_logo_url or url_for('team_logo', team_id=report.source_team_id) }}" alt="" width="30" height="30" loading="lazy" referrerpolicy="no-referrer" data-team-logo-image>
+      <img src="{{ catalog_logo_url or url_for('team_logo', team_id=report.source_team_id) }}" alt="" width="30" height="30" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-team-logo-image>
     </span>
     <span class="report-team__copy">
       <span class="report-name">{{ report.opponent_name }}</span>

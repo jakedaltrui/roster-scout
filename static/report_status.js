@@ -8,7 +8,8 @@
   const TIMEOUT_MS = 15 * 60 * 1000;
   const TERMINAL_STATES = new Set(["ready", "partial", "failed"]);
 
-  function cadence(elapsed) {
+  function cadence(elapsed, fastStart) {
+    if (fastStart && elapsed < 8_000) return 750;
     if (elapsed <= 30_000) return 3_000;
     if (elapsed <= 120_000) return 5_000;
     return 10_000;
@@ -41,7 +42,7 @@
       timer = schedule(() => {
         timer = null;
         void checkNow();
-      }, cadence(now() - startedAt));
+      }, cadence(now() - startedAt, options.fastStart && failures === 0));
     }
 
     async function checkNow(options = {}) {

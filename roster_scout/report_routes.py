@@ -17,6 +17,7 @@ from flask import (
     render_template,
     request,
     send_file,
+    url_for,
 )
 from itsdangerous import BadData, URLSafeTimedSerializer
 from sqlalchemy import select
@@ -180,7 +181,7 @@ def _catalog_logo_urls(reports):
     for report in reports:
         division = str(report.division or "").lower()
         source_team_id = str(report.source_team_id or "")
-        if division in _DIVISIONS and source_team_id:
+        if division in _DIVISIONS and source_team_id.isascii() and source_team_id.isdigit():
             wanted_by_division.setdefault(division, set()).add(source_team_id)
 
     logo_urls = {}
@@ -190,17 +191,31 @@ def _catalog_logo_urls(reports):
         except (NcaaError, RuntimeError, ValueError, TypeError):
             continue
         for team in catalog:
-            source_team_id = str(team.get("team_id") or "")
+            source_team_id = str(team.get("team_id") or team.get("season_team_id") or "")
             logo_url = str(team.get("logo_url") or "").strip()
             if (
                 source_team_id in wanted_team_ids
                 and (
                     logo_url.startswith("https://www.ncaa.com/")
                     or logo_url.startswith("/static/logos/")
+                    or logo_url.startswith("/api/team-logo/")
                 )
             ):
                 logo_urls[source_team_id] = logo_url
     return logo_urls
+
+
+def _render_report_detail(*, report_detail, **context):
+    team_logo_url = None
+    if report_detail is not None:
+        team_logo_url = url_for(
+            "team_logo", team_id=report_detail.source_team_id,
+            division=report_detail.division.lower(), season=report_detail.season_year,
+        )
+    return render_template(
+        "report_detail.html", report_detail=report_detail, team_logo_url=team_logo_url,
+        **context,
+    )
 
 
 def _shell_context(session, authorization_context):
@@ -266,9 +281,8 @@ def resolve_catalog_report_request(
         raise ValueError("invalid selector")
     team = matches[0]
     canonical_name = str(team.get("display_name") or team.get("name") or "").strip()
-    if not canonical_name or (
-        submitted_name is not None and submitted_name != canonical_name
-    ):
+    accepted_names = {canonical_name, team.get("legacy_display_name")}
+    if not canonical_name or (submitted_name is not None and submitted_name not in accepted_names):
         raise ValueError("invalid selector")
 
     year = team.get("year")
@@ -450,8 +464,7 @@ def detail(report_id):
             target_id=report_id,
         )
     except (SQLAlchemyError, RuntimeError, ValueError):
-        return render_template(
-            "report_detail.html",
+        return _render_report_detail(
             organization_name=None,
             current_role=context.role,
             account_email=None,
@@ -459,8 +472,7 @@ def detail(report_id):
             dashboard_data=None,
             load_error=True,
         ), 503
-    return render_template(
-        "report_detail.html",
+    return _render_report_detail(
         **shell,
         report_detail=report_detail,
         dashboard_data=dashboard_data,
@@ -595,8 +607,7 @@ def refresh_report(report_id):
             target_id=report_id,
         )
     except (SQLAlchemyError, RuntimeError, ValueError):
-        return render_template(
-            "report_detail.html",
+        return _render_report_detail(
             organization_name=None,
             current_role=context.role,
             account_email=None,
@@ -607,8 +618,7 @@ def refresh_report(report_id):
     if report_detail.active_build is not None:
         return redirect(f"/reports/{report_id}?notice=active", code=303)
     if request.method == "GET":
-        return render_template(
-            "report_detail.html",
+        return _render_report_detail(
             **shell,
             report_detail=report_detail,
             load_error=False,
@@ -619,8 +629,7 @@ def refresh_report(report_id):
     try:
         action_id = _canonical_action_id(submitted_action_id)
     except (ValueError, TypeError, AttributeError):
-        return render_template(
-            "report_detail.html",
+        return _render_report_detail(
             **shell,
             report_detail=report_detail,
             load_error=False,
@@ -651,8 +660,7 @@ def refresh_report(report_id):
             target_id=report_id,
         )
     except (SQLAlchemyError, RuntimeError, ValueError):
-        return render_template(
-            "report_detail.html",
+        return _render_report_detail(
             **shell,
             report_detail=report_detail,
             load_error=False,
@@ -699,8 +707,7 @@ def retry_report(report_id, failed_job_id):
             target_id=report_id,
         )
     except (SQLAlchemyError, RuntimeError, ValueError):
-        return render_template(
-            "report_detail.html",
+        return _render_report_detail(
             organization_name=None,
             current_role=context.role,
             account_email=None,
@@ -711,8 +718,7 @@ def retry_report(report_id, failed_job_id):
     try:
         action_id = _canonical_action_id(submitted_action_id)
     except (ValueError, TypeError, AttributeError):
-        return render_template(
-            "report_detail.html",
+        return _render_report_detail(
             **shell,
             report_detail=report_detail,
             load_error=False,
@@ -737,8 +743,7 @@ def retry_report(report_id, failed_job_id):
             target_id=failed_job_id,
         )
     except (SQLAlchemyError, RuntimeError, ValueError):
-        return render_template(
-            "report_detail.html",
+        return _render_report_detail(
             **shell,
             report_detail=report_detail,
             load_error=False,
@@ -839,7 +844,7 @@ def download_snapshot_artifact(report_id, snapshot_id, artifact_id):
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         ),
         as_attachment=True,
-        download_name=workbook_download_name(artifact.report_name),
+        download_name=workbook_download_name(artifact.report_name, generated_on=artifact.report_date),
         max_age=0,
     )
     response.headers["Cache-Control"] = "no-store"
@@ -944,7 +949,7 @@ def google_sheets_callback():
                 artifact_id=artifact_id,
             )
         payload = _load_artifact_payload(artifact)
-        workbook_name = workbook_download_name(artifact.report_name)
+        workbook_name = workbook_download_name(artifact.report_name, generated_on=artifact.report_date)
         access_token = _google_sheets_client().exchange_code(code)
         destination = _google_sheets_client().import_workbook(
             access_token=access_token,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from math import ceil
 import uuid
 
@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 
 from .audit import append_security_audit_event
+from .enums import PEAR_COLLECTION_CONTRACTS, QUICK_COLLECTION_CONTRACTS
 from .jobs import TERMINAL_JOB_STATUSES, create_or_get_job
 from .models import (
     OrganizationMembership,
@@ -152,6 +153,7 @@ class AuthorizedArtifact:
     object_key: str
     sha256: str
     report_name: str
+    report_date: date
 
 
 def _upsert_team(session, request):
@@ -594,15 +596,16 @@ def resolve_authorized_artifact(
     report_id = _canonical_uuid(report_id, field="report_id")
     snapshot_id = _canonical_uuid(snapshot_id, field="snapshot_id")
     artifact_id = _canonical_uuid(artifact_id, field="artifact_id")
-    artifact = get_ready_artifact_for_snapshot(
+    stored = get_ready_artifact_for_snapshot(
         session,
         organization_id,
         report_id,
         snapshot_id,
         artifact_id,
     )
-    if artifact is None:
+    if stored is None:
         raise ReportLibraryFailure("not_found")
+    artifact, published_at = stored
     report = get_report_for_organization(session, organization_id, report_id)
     if report is None:
         raise ReportLibraryFailure("not_found")
@@ -612,6 +615,7 @@ def resolve_authorized_artifact(
         object_key=artifact.object_key,
         sha256=artifact.sha256,
         report_name=report.name,
+        report_date=published_at.date(),
     )
 
 
@@ -780,6 +784,7 @@ class SnapshotHistoryItem:
     predecessor_published_at: datetime | None
     artifact_available: bool
     artifact_id: uuid.UUID | None
+    source_credit: str | None = None
 
 
 @dataclass(frozen=True)
@@ -811,7 +816,7 @@ _JOB_COPY = {
     "running": (
         "collecting",
         "Collecting",
-        "Collecting live NCAA data.",
+        "Collecting team and player statistics.",
         False,
     ),
     "retrying": (
@@ -850,6 +855,11 @@ _SAFE_FAILURE_COPY = {
     "report_service": "Report service unavailable",
     "artifact": "Storage unavailable",
     "storage": "Storage unavailable",
+    "pear_authentication": "PEARatings did not accept the configured key",
+    "pear_tier_required": "PEARatings player data requires Plus or higher",
+    "pear_rate_limit": "PEARatings request limit reached",
+    "pear_data_unavailable": "PEARatings season data unavailable",
+    "pear_unavailable": "PEARatings temporarily unavailable",
 }
 
 
@@ -946,7 +956,7 @@ def load_report_detail(session, organization_id, report_id, *, history_page=1):
         id=snapshot.id,
         version_label=(
             "Season stats"
-            if snapshot.collection_contract_version == "quick-season-v1"
+            if snapshot.collection_contract_version in QUICK_COLLECTION_CONTRACTS
             else "Detailed stats"
         ),
         status=snapshot.status,
@@ -961,6 +971,7 @@ def load_report_detail(session, organization_id, report_id, *, history_page=1):
             if snapshot.id in artifacts_by_snapshot
             else None
         ),
+        source_credit="PEARatings" if snapshot.collection_contract_version in PEAR_COLLECTION_CONTRACTS else None,
     ) for snapshot in record.snapshots)
     latest_snapshot = None
     if record.latest_snapshot is not None:
@@ -974,7 +985,7 @@ def load_report_detail(session, organization_id, report_id, *, history_page=1):
             version_label=(
                 "Season stats"
                 if record.latest_snapshot.collection_contract_version
-                == "quick-season-v1"
+                in QUICK_COLLECTION_CONTRACTS
                 else "Detailed stats"
             ),
             status=record.latest_snapshot.status,
@@ -988,6 +999,9 @@ def load_report_detail(session, organization_id, report_id, *, history_page=1):
                 artifacts_by_snapshot[record.latest_snapshot.id].id
                 if record.latest_snapshot.id in artifacts_by_snapshot
                 else None
+            ),
+            source_credit=(
+                "PEARatings" if record.latest_snapshot.collection_contract_version in PEAR_COLLECTION_CONTRACTS else None
             ),
         )
     active_build = None
@@ -1116,7 +1130,7 @@ def load_report_status(
             id=None,
             build_profile=(
                 "quick"
-                if latest.collection_contract_version == "quick-season-v1"
+                if latest.collection_contract_version in QUICK_COLLECTION_CONTRACTS
                 else "detailed"
             ),
             state=latest.status,

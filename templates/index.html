@@ -421,7 +421,7 @@
     .loading-viewport::-webkit-scrollbar { display:none; }
     .loading-viewport:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
     .loading-progress { position:relative; isolation:isolate; padding:8px 0; margin:0; }
-    .loading-progress::after { content:""; position:absolute; z-index:-1; left:-8px; right:0; top:var(--activity-top, 56px); height:var(--activity-height, 56px); border-radius:11px; background:var(--loading-current-bg); opacity:0; transition:top .82s cubic-bezier(.22,1,.36,1), height .82s cubic-bezier(.22,1,.36,1), opacity .35s ease; pointer-events:none; }
+    .loading-progress::after { content:""; position:absolute; z-index:-1; left:-8px; right:0; top:var(--activity-top, 56px); height:var(--activity-height, 56px); border-radius:11px; background:var(--loading-current-bg); opacity:0; transition:top 320ms cubic-bezier(.22,1,.36,1), height 320ms cubic-bezier(.22,1,.36,1), opacity .35s ease; pointer-events:none; }
     @supports (transition-timing-function:linear(0,1)) { .loading-progress::after { transition-timing-function:linear(0.0000, 0.2150, 0.4011, 0.5540, 0.6740, 0.7649, 0.8322, 0.8814, 0.9171, 0.9429, 0.9614, 0.9745, 0.9837, 0.9900, 0.9942, 0.9969, 0.9985, 0.9994, 0.9998, 1.0000, 1.0000), linear(0.0000, 0.2150, 0.4011, 0.5540, 0.6740, 0.7649, 0.8322, 0.8814, 0.9171, 0.9429, 0.9614, 0.9745, 0.9837, 0.9900, 0.9942, 0.9969, 0.9985, 0.9994, 0.9998, 1.0000, 1.0000), ease; } }
     .loading-progress.activity-running::after { opacity:1; }
     #state-loading .loading-activity.is-current { background:transparent; }
@@ -618,7 +618,7 @@
           <div class="loading-orbit" aria-hidden="true"><span class="loading-orbit-core"></span></div>
           <div class="loading-team" id="loading-team"></div>
           <h2 class="state-title" id="loading-headline">Calling the bullpen for data.</h2>
-          <p class="loading-sub">We’re putting your stat sheet together. This may take a minute.</p>
+          <p class="loading-sub">We’re putting your stat sheet together.</p>
           <div class="loading-meter" id="loading-meter" role="progressbar" aria-label="Estimated report progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="8">
             <span class="loading-meter__track" aria-hidden="true"><span class="loading-meter__fill"></span></span>
             <strong class="loading-meter__percent" id="loading-percent">8%</strong>
@@ -647,7 +647,7 @@
           <ul class="output-list"><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg><span>Hitters and pitchers are separated automatically.</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg><span>Roster details and season stats stay together by player.</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg><span>Export the finished report to Google Sheets or download it in Excel.</span></li></ul>
         </div>
         <div class="workbook-preview" id="workbook-preview" aria-label="Interactive championship-team Excel workbook preview">
-          <div class="workbook-bar"><div class="workbook-file"><span class="xlsx-file-type" role="img" aria-label="XLSX file"><svg viewBox="0 0 40 40" aria-hidden="true"><path fill="currentColor" d="M7 2h19l8 8v26a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z"/><path fill="#fff" fill-opacity=".3" d="M26 2v8h8L26 2Z"/><path fill="#fff" fill-opacity=".18" d="m26 2 8 8h-6a2 2 0 0 1-2-2V2Z"/></svg><span class="xlsx-file-type-label">XLSX</span></span><span id="workbook-filename">Team Stats 11-15-26.xlsx</span></div></div>
+          <div class="workbook-bar"><div class="workbook-file"><span class="xlsx-file-type" role="img" aria-label="XLSX file"><svg viewBox="0 0 40 40" aria-hidden="true"><path fill="currentColor" d="M7 2h19l8 8v26a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z"/><path fill="#fff" fill-opacity=".3" d="M26 2v8h8L26 2Z"/><path fill="#fff" fill-opacity=".18" d="m26 2 8 8h-6a2 2 0 0 1-2-2V2Z"/></svg><span class="xlsx-file-type-label">XLSX</span></span><span id="workbook-filename">Oklahoma 11-15-26.xlsx</span></div></div>
           <div class="sheet-window" id="sheet-window">
             <div class="sample-team"><div class="sample-team-main"><img class="sample-team-logo" id="workbook-team-logo" src="/api/team-logo/522" width="58" height="42" alt="Oklahoma" /><span class="sample-team-copy"><strong class="sample-team-name" id="workbook-team-name">University of Oklahoma</strong><span class="sample-team-meta" id="workbook-team-meta">2026 season</span></span></div></div>
             <div class="sheet-tabs" role="tablist" aria-label="Workbook sheets"><button type="button" class="sheet-tab" id="hitters-tab" role="tab" aria-selected="true" aria-controls="hitters-sheet" tabindex="0"><span class="sheet-tab-icon" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1"><path d="M1.5 1.5h9v9h-9zM1.5 4.5h9M4.5 1.5v9" /></svg></span><span>Hitters</span></button><button type="button" class="sheet-tab" id="pitchers-tab" role="tab" aria-selected="false" aria-controls="pitchers-sheet" tabindex="-1"><span class="sheet-tab-icon" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1"><path d="M1.5 1.5h9v9h-9zM1.5 4.5h9M4.5 1.5v9" /></svg></span><span>Pitchers</span></button></div>
@@ -705,7 +705,7 @@
 
     const featuredTeams = [
       {
-        school: 'University of Oklahoma', shortName: 'Oklahoma', year: '2026', filename: 'Team Stats 11-15-26.xlsx', logo: '{{ url_for("static", filename="logos/oklahoma.svg") }}',
+        school: 'University of Oklahoma', shortName: 'Oklahoma', year: '2026', logo: '{{ url_for("static", filename="logos/oklahoma.svg") }}',
         colors: { primary:'#841617', accent:'#e8c893', soft:'#f7eeee', hover:'#f8e8e8', meta:'#7a3d3e' },
         hitters: [
           ['Dasan Harris','17','OF','Jr','.361','.415','.581','6','31','18'],
@@ -723,7 +723,7 @@
         ],
       },
       {
-        school: 'University of Tennessee', shortName: 'Tennessee', year: '2024', filename: 'Team Stats 11-15-26.xlsx', logo: '{{ url_for("static", filename="logos/tennessee.svg") }}',
+        school: 'University of Tennessee', shortName: 'Tennessee', year: '2024', logo: '{{ url_for("static", filename="logos/tennessee.svg") }}',
         colors: { primary:'#ff8200', accent:'#58595b', soft:'#fff0e2', hover:'#ffe5cc', meta:'#95500c' },
         hitters: [
           ['Blake Burke','25','1B','Jr','.379','.449','.702','20','61','11'],
@@ -741,7 +741,7 @@
         ],
       },
       {
-        school: 'Louisiana State University', shortName: 'LSU', year: '2023', filename: 'Team Stats 11-15-26.xlsx', logo: '{{ url_for("static", filename="logos/lsu.svg") }}',
+        school: 'Louisiana State University', shortName: 'LSU', year: '2023', logo: '{{ url_for("static", filename="logos/lsu.svg") }}',
         colors: { primary:'#461d7c', accent:'#fdd023', soft:'#f1edf5', hover:'#f5edc7', meta:'#5a476c' },
         hitters: [
           ['Dylan Crews','3','OF','Jr','.426','.567','.713','18','70','6'],
@@ -759,7 +759,7 @@
         ],
       },
       {
-        school: 'University of Mississippi', shortName: 'Ole Miss', year: '2022', filename: 'Team Stats 11-15-26.xlsx', logo: '{{ url_for("static", filename="logos/ole-miss.svg") }}',
+        school: 'University of Mississippi', shortName: 'Ole Miss', year: '2022', logo: '{{ url_for("static", filename="logos/ole-miss.svg") }}',
         colors: { primary:'#ce1126', accent:'#14213d', soft:'#eef2f7', hover:'#fce9eb', meta:'#7d2630' },
         hitters: [
           ['Kevin Graham','35','OF','Sr','.335','.371','.562','11','51','1'],
@@ -777,7 +777,7 @@
         ],
       },
       {
-        school: 'Mississippi State University', shortName: 'Mississippi State', year: '2021', filename: 'Team Stats 11-15-26.xlsx', logo: '{{ url_for("static", filename="logos/mississippi-state.svg") }}',
+        school: 'Mississippi State University', shortName: 'Mississippi State', year: '2021', logo: '{{ url_for("static", filename="logos/mississippi-state.svg") }}',
         colors: { primary:'#5d1725', accent:'#c5c6c8', soft:'#f4ecee', hover:'#f1e0e4', meta:'#70414a' },
         hitters: [
           ['Tanner Allen','5','OF','Sr','.383','.456','.621','11','66','11'],
@@ -795,7 +795,7 @@
         ],
       },
       {
-        school: 'Vanderbilt University', shortName: 'Vanderbilt', year: '2019', filename: 'Team Stats 11-15-26.xlsx', logo: '{{ url_for("static", filename="logos/vanderbilt.svg") }}',
+        school: 'Vanderbilt University', shortName: 'Vanderbilt', year: '2019', logo: '{{ url_for("static", filename="logos/vanderbilt.svg") }}',
         colors: { primary:'#171717', accent:'#cfb53b', soft:'#f3efe3', hover:'#fbf4d8', meta:'#6c5c2b' },
         hitters: [
           ['Austin Martin','16','3B/OF','So','.392','.486','.604','10','46','18'],
@@ -857,7 +857,7 @@
       workbookPreview.style.setProperty('--team-hover', team.colors.hover);
       workbookPreview.style.setProperty('--team-meta', team.colors.meta);
       workbookPreview.setAttribute('aria-label', `Interactive view of ${team.shortName}'s ${team.year} Excel workbook`);
-      workbookFilename.textContent = team.filename;
+      workbookFilename.textContent = `${team.shortName} 11-15-26.xlsx`;
       workbookTeamLogo.src = team.logo;
       workbookTeamLogo.alt = team.shortName;
       workbookTeamName.textContent = team.school;
@@ -1162,7 +1162,8 @@
       activeTeamIndex = -1;
 
       visibleTeams = teamCatalog
-        .filter(team => (team.display_name || team.name).toLocaleLowerCase().includes(query) || team.name.toLocaleLowerCase().includes(query))
+        .filter(team => [team.display_name, team.name, team.legacy_display_name]
+          .some(name => (name || '').toLocaleLowerCase().includes(query)))
         .sort((a, b) => {
           const aName = (a.display_name || a.name).toLocaleLowerCase();
           const bName = (b.display_name || b.name).toLocaleLowerCase();
@@ -1295,10 +1296,10 @@
     let loadingScrollFrame = null;
     let loadingHeadlineSwapTimer = null;
     let loadingHeadlineAnimation = null;
-    let loadingProgressController = null;
+    let loadingSequence = null;
     let updateLoadingStage = () => {};
-    const LOADING_STAGE_MOTION_MS = 820;
-    const LOADING_HEADLINE_EXIT_MS = 180;
+    const LOADING_STAGE_MOTION_MS = 320;
+    const LOADING_HEADLINE_EXIT_MS = 75;
     const loadingHeadlines = [
       'Calling the bullpen for data.',
       'Rounding up the season numbers.',
@@ -1347,8 +1348,8 @@
       clearTimeout(loadingHandoffTimer);
       cancelAnimationFrame(loadingScrollFrame);
       stopLoadingHeadlineTransition();
-      loadingProgressController?.stop();
-      loadingProgressController = null;
+      loadingSequence?.stop();
+      loadingSequence = null;
       loadingScrollFrame = null;
       document.querySelector('.loading-progress').classList.remove('activity-running');
       loadingHandoffTimer = null;
@@ -1406,28 +1407,22 @@
         transitionLoadingHeadline(loadingHeadlines[index], firstStage);
         moveHighlight(index);
       };
-      updateLoadingStage(0);
       progress.classList.add('activity-running');
-      const meter = document.getElementById('loading-meter');
-      const percentLabel = document.getElementById('loading-percent');
-      let storage = null;
-      try { storage = window.localStorage; } catch (_) { /* Estimated progress still works. */ }
       const progressApi = window.RosterScoutReportProgress;
-      loadingProgressController = progressApi.createProgressController({
-        expectedMs: progressApi.readExpectedDuration(storage),
-        onUpdate(percent) {
-          meter.style.setProperty('--report-progress-scale', String(percent / 100));
-          meter.setAttribute('aria-valuenow', String(percent));
-          percentLabel.textContent = `${percent}%`;
-          const thresholds = [0, 22, 37, 52, 68, 82, 95];
-          let stage = 0;
-          thresholds.forEach((threshold, index) => {
-            if (percent >= threshold) stage = index;
-          });
-          updateLoadingStage(stage);
+      loadingSequence = progressApi.createLoadingSequence({
+        onStep(index, percent) {
+          updateLoadingStage(index);
+          renderLoadingPercent(percent);
         },
       });
-      loadingProgressController.start('queued');
+      loadingSequence.start();
+    }
+
+    function renderLoadingPercent(percent) {
+      const meter = document.getElementById('loading-meter');
+      meter.style.setProperty('--report-progress-scale', String(percent / 100));
+      meter.setAttribute('aria-valuenow', String(percent));
+      document.getElementById('loading-percent').textContent = `${percent}%`;
     }
 
     function show(name) {
@@ -1744,6 +1739,7 @@
         }
         let visibilityHandler = null;
         const poller = statusApi.createReportStatusPoller({
+          fastStart: true,
           async fetchStatus() {
             const statusResponse = await fetch(payload.status_url, {
               credentials: 'same-origin',
@@ -1756,7 +1752,7 @@
             return status;
           },
           render(view) {
-            loadingProgressController?.sync(view.state);
+            if (!view.terminal) loadingSequence?.sync(view.state);
             if (view.transient_error) {
               transitionLoadingHeadline('Still tracking down the numbers.');
             }
@@ -1771,14 +1767,18 @@
             let storage = null;
             try { storage = window.localStorage; } catch (_) { /* Duration history is optional. */ }
             window.RosterScoutReportProgress.recordDuration(storage, performance.now() - runStarted);
-            loadingProgressController?.complete(view.state);
             if (view.state === 'failed') {
+              loadingSequence?.stop();
               transitionLoadingHeadline('That run needs another look.');
+              loadingHandoffTimer = window.setTimeout(
+                () => window.location.assign(payload.report_url), LOADING_STAGE_MOTION_MS,
+              );
+              return;
             }
-            loadingHandoffTimer = window.setTimeout(
-              () => window.location.assign(payload.report_url),
-              LOADING_STAGE_MOTION_MS,
-            );
+            loadingSequence?.complete(() => {
+              renderLoadingPercent(100);
+              window.location.assign(payload.report_url);
+            });
           },
         });
         visibilityHandler = () => { void poller.visibilityChanged(); };
